@@ -1,10 +1,10 @@
+
 <?php
 
-require_once 'includes/auth.php';
-require_once 'config/database.php';
+require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/config/database.php';
 
-$userId = $_SESSION['user_id'];
-
+$userId = (int) $_SESSION['user_id'];
 $clbId = (int) ($_GET['id'] ?? 0);
 
 if ($clbId <= 0) {
@@ -12,40 +12,22 @@ if ($clbId <= 0) {
     exit;
 }
 
-
 /* =====================================================
-   1. LẤY THÔNG TIN CLB
-   Chỉ cho xem nếu:
-   - là người tạo CLB
-   HOẶC
-   - đang tham gia CLB
+   1. LẤY THÔNG TIN CLB VÀ VAI TRÒ NGƯỜI DÙNG
    ===================================================== */
 
 $sqlClb = "
-    SELECT DISTINCT
+    SELECT
         clb.*,
-
-        CASE
-            WHEN clb.nguoi_tao_id = :user_id_1
-            THEN 1
-            ELSE 0
-        END AS la_quan_ly,
-
         tg.vai_tro AS vai_tro_tham_gia
-
     FROM cau_lac_bo clb
 
-    LEFT JOIN tham_gia_clb tg
+    INNER JOIN tham_gia_clb tg
         ON clb.id = tg.cau_lac_bo_id
-        AND tg.nguoi_dung_id = :user_id_2
-        AND tg.trang_thai = 'hoat_dong'
 
     WHERE clb.id = :clb_id
-
-      AND (
-            clb.nguoi_tao_id = :user_id_3
-            OR tg.nguoi_dung_id = :user_id_4
-      )
+      AND tg.nguoi_dung_id = :user_id
+      AND tg.trang_thai = 'hoat_dong'
 
     LIMIT 1
 ";
@@ -53,11 +35,8 @@ $sqlClb = "
 $stmtClb = $pdo->prepare($sqlClb);
 
 $stmtClb->execute([
-    'user_id_1' => $userId,
-    'user_id_2' => $userId,
     'clb_id' => $clbId,
-    'user_id_3' => $userId,
-    'user_id_4' => $userId
+    'user_id' => $userId
 ]);
 
 $clb = $stmtClb->fetch();
@@ -67,18 +46,71 @@ if (!$clb) {
     exit;
 }
 
-$laQuanLy = (bool) $clb['la_quan_ly'];
+/* =====================================================
+   2. PHÂN QUYỀN TRONG CÂU LẠC BỘ
+   ===================================================== */
 
+$vaiTro = $clb['vai_tro_tham_gia'];
+
+$laQuanTri = $vaiTro === 'quan_tri';
+$laChuNhiem = $vaiTro === 'chu_nhiem';
+$laPhoChuNhiem = $vaiTro === 'pho_chu_nhiem';
+
+$laQuanLy =
+    $laQuanTri || $laChuNhiem || $laPhoChuNhiem;
+
+$coQuyenSuaClb =
+    $laQuanTri || $laChuNhiem;
+
+$coQuyenQuanLyThanhVien =
+    $laQuanTri || $laChuNhiem;
+
+$coQuyenQuanLySuKien =
+    $laQuanTri || $laChuNhiem || $laPhoChuNhiem;
+
+$coQuyenDiemDanh =
+    $laQuanTri || $laChuNhiem || $laPhoChuNhiem;
+
+$coQuyenThuChi =
+    $laQuanTri || $laChuNhiem;
+
+$coQuyenThongKe =
+    $laQuanTri || $laChuNhiem || $laPhoChuNhiem;
+
+/* Lưu quyền riêng của CLB hiện tại */
+$quyenClb = [
+    'sua_clb' => $coQuyenSuaClb,
+    'thanh_vien' => $coQuyenQuanLyThanhVien,
+    'su_kien' => $coQuyenQuanLySuKien,
+    'diem_danh' => $coQuyenDiemDanh,
+    'thu_chi' => $coQuyenThuChi,
+    'thong_ke' => $coQuyenThongKe
+];
+
+$danhSachVaiTro = [
+    'quan_tri' => 'Quản trị',
+    'chu_nhiem' => 'Chủ nhiệm',
+    'pho_chu_nhiem' => 'Phó chủ nhiệm',
+    'thanh_vien' => 'Thành viên'
+];
+
+$tenVaiTro = $danhSachVaiTro[$vaiTro] ?? 'Thành viên';
+
+function e($value) {
+    return htmlspecialchars(
+        (string) ($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
+}
 
 /* =====================================================
-   2. ĐẾM THÀNH VIÊN HOẠT ĐỘNG
+   3. ĐẾM THÀNH VIÊN HOẠT ĐỘNG
    ===================================================== */
 
 $sqlThanhVien = "
     SELECT COUNT(*)
-
     FROM tham_gia_clb
-
     WHERE cau_lac_bo_id = :clb_id
       AND trang_thai = 'hoat_dong'
 ";
@@ -91,16 +123,13 @@ $stmtThanhVien->execute([
 
 $tongThanhVien = (int) $stmtThanhVien->fetchColumn();
 
-
 /* =====================================================
-   3. ĐẾM SỰ KIỆN
+   4. ĐẾM SỰ KIỆN
    ===================================================== */
 
 $sqlSuKienCount = "
     SELECT COUNT(*)
-
     FROM su_kien
-
     WHERE cau_lac_bo_id = :clb_id
 ";
 
@@ -112,57 +141,61 @@ $stmtSuKienCount->execute([
 
 $tongSuKien = (int) $stmtSuKienCount->fetchColumn();
 
-
 /* =====================================================
-   4. THỐNG KÊ THU - CHI
+   5. THỐNG KÊ THU - CHI
    ===================================================== */
 
-$sqlTaiChinh = "
-    SELECT
+$tongThu = 0;
+$tongChi = 0;
+$soDu = 0;
 
-        COALESCE(
-            SUM(
-                CASE
-                    WHEN loai = 'thu'
-                    THEN so_tien
-                    ELSE 0
-                END
-            ),
-            0
-        ) AS tong_thu,
+if ($quyenClb['thong_ke']) {
 
-        COALESCE(
-            SUM(
-                CASE
-                    WHEN loai = 'chi'
-                    THEN so_tien
-                    ELSE 0
-                END
-            ),
-            0
-        ) AS tong_chi
+    $sqlTaiChinh = "
+        SELECT
+            COALESCE(
+                SUM(
+                    CASE
+                        WHEN loai = 'thu'
+                        THEN so_tien
+                        ELSE 0
+                    END
+                ),
+                0
+            ) AS tong_thu,
 
-    FROM thu_chi
+            COALESCE(
+                SUM(
+                    CASE
+                        WHEN loai = 'chi'
+                        THEN so_tien
+                        ELSE 0
+                    END
+                ),
+                0
+            ) AS tong_chi
 
-    WHERE cau_lac_bo_id = :clb_id
-";
+        FROM thu_chi
 
-$stmtTaiChinh = $pdo->prepare($sqlTaiChinh);
+        WHERE cau_lac_bo_id = :clb_id
+    ";
 
-$stmtTaiChinh->execute([
-    'clb_id' => $clbId
-]);
+    $stmtTaiChinh = $pdo->prepare($sqlTaiChinh);
 
-$taiChinh = $stmtTaiChinh->fetch();
+    $stmtTaiChinh->execute([
+        'clb_id' => $clbId
+    ]);
 
-$tongThu = (float) ($taiChinh['tong_thu'] ?? 0);
-$tongChi = (float) ($taiChinh['tong_chi'] ?? 0);
+    $taiChinh = $stmtTaiChinh->fetch();
 
-$soDu = $tongThu - $tongChi;
+    $tongThu = (float) ($taiChinh['tong_thu'] ?? 0);
+    $tongChi = (float) ($taiChinh['tong_chi'] ?? 0);
 
+    $soDu = $tongThu - $tongChi;
+}
 
 /* =====================================================
-   5. LẤY 5 SỰ KIỆN GẦN NHẤT
+   6. LẤY 5 SỰ KIỆN GẦN NHẤT
    ===================================================== */
 
 $sqlSuKien = "
@@ -186,9 +219,8 @@ $stmtSuKien->execute([
 
 $danhSachSuKien = $stmtSuKien->fetchAll();
 
-
 /* =====================================================
-   6. THÔNG TIN TRANG
+   7. THÔNG TIN TRANG
    ===================================================== */
 
 $pageTitle = 'Chi tiết câu lạc bộ';
@@ -196,35 +228,31 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
 ?>
 
-<?php require_once 'includes/header.php'; ?>
+<?php require_once __DIR__ . '/includes/header.php'; ?>
 
 <div class="app-layout">
 
-    <?php require_once 'includes/sidebar.php'; ?>
+    <?php require_once __DIR__ . '/includes/sidebar.php'; ?>
 
     <main class="main-content">
 
-
-        <!-- ==========================================
-             HEADER
-             ========================================== -->
+        <!-- HEADER -->
 
         <section class="page-header">
 
             <div>
 
                 <h1>
-                    <?= htmlspecialchars($clb['ten_clb']) ?>
+                    <?= e($clb['ten_clb']) ?>
                 </h1>
 
                 <p>
-                    <?= htmlspecialchars($clb['linh_vuc']) ?>
+                    <?= e($clb['linh_vuc']) ?>
                 </p>
 
             </div>
 
-
-            <?php if ($laQuanLy): ?>
+            <?php if ($quyenClb['sua_clb']): ?>
 
                 <a
                     href="sua-clb.php?id=<?= $clbId ?>"
@@ -237,10 +265,7 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
         </section>
 
-
-        <!-- ==========================================
-             THÔNG TIN CLB
-             ========================================== -->
+        <!-- THÔNG TIN CLB -->
 
         <section class="content-section">
 
@@ -250,12 +275,12 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
                 <p>
                     <strong>Mô tả:</strong>
-                    <?= htmlspecialchars($clb['mo_ta'] ?? '') ?>
+                    <?= e($clb['mo_ta']) ?>
                 </p>
 
                 <p>
                     <strong>Lĩnh vực:</strong>
-                    <?= htmlspecialchars($clb['linh_vuc']) ?>
+                    <?= e($clb['linh_vuc']) ?>
                 </p>
 
                 <p>
@@ -263,7 +288,7 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
                     <?php if (!empty($clb['ngay_thanh_lap'])): ?>
 
-                        <?= htmlspecialchars($clb['ngay_thanh_lap']) ?>
+                        <?= e($clb['ngay_thanh_lap']) ?>
 
                     <?php else: ?>
 
@@ -292,36 +317,75 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
                 </p>
 
+                <p>
+                    <strong>Vai trò của bạn:</strong>
 
-                <?php if (!$laQuanLy): ?>
+                    <span class="badge">
+                        <?= e($tenVaiTro) ?>
+                    </span>
+                </p>
 
-                    <p>
-                        <strong>Vai trò của bạn:</strong>
+            </div>
 
-                        <?php
+        </section>
 
-                        switch ($clb['vai_tro_tham_gia']) {
+        <!-- THỐNG KÊ NHANH -->
 
-                            case 'quan_tri':
-                                echo 'Quản trị';
-                                break;
+        <section class="content-section">
 
-                            case 'chu_nhiem':
-                                echo 'Chủ nhiệm';
-                                break;
+            <div class="section-header">
+                <h2>Tổng quan</h2>
+            </div>
 
-                            case 'pho_chu_nhiem':
-                                echo 'Phó chủ nhiệm';
-                                break;
+            <div class="dashboard-cards">
 
-                            default:
-                                echo 'Thành viên';
-                                break;
-                        }
+                <div class="stat-card">
 
-                        ?>
+                    <h3><?= $tongThanhVien ?></h3>
 
-                    </p>
+                    <p>Thành viên hoạt động</p>
+
+                </div>
+
+                <div class="stat-card">
+
+                    <h3><?= $tongSuKien ?></h3>
+
+                    <p>Sự kiện</p>
+
+                </div>
+
+                <?php if ($quyenClb['thong_ke']): ?>
+
+                    <div class="stat-card">
+
+                        <h3>
+                            <?= number_format(
+                                $tongThu,
+                                0,
+                                ',',
+                                '.'
+                            ) ?> đ
+                        </h3>
+
+                        <p>Tổng thu</p>
+
+                    </div>
+
+                    <div class="stat-card">
+
+                        <h3>
+                            <?= number_format(
+                                $soDu,
+                                0,
+                                ',',
+                                '.'
+                            ) ?> đ
+                        </h3>
+
+                        <p>Số dư</p>
+
+                    </div>
 
                 <?php endif; ?>
 
@@ -329,91 +393,7 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
         </section>
 
-
-        <!-- ==========================================
-             THỐNG KÊ NHANH
-             ========================================== -->
-
-        <section class="content-section">
-
-            <div class="section-header">
-
-                <h2>Tổng quan</h2>
-
-            </div>
-
-
-            <div class="dashboard-cards">
-
-                <div class="stat-card">
-
-                    <h3>
-                        <?= $tongThanhVien ?>
-                    </h3>
-
-                    <p>
-                        Thành viên hoạt động
-                    </p>
-
-                </div>
-
-
-                <div class="stat-card">
-
-                    <h3>
-                        <?= $tongSuKien ?>
-                    </h3>
-
-                    <p>
-                        Sự kiện
-                    </p>
-
-                </div>
-
-
-                <div class="stat-card">
-
-                    <h3>
-                        <?= number_format(
-                            $tongThu,
-                            0,
-                            ',',
-                            '.'
-                        ) ?> đ
-                    </h3>
-
-                    <p>
-                        Tổng thu
-                    </p>
-
-                </div>
-
-
-                <div class="stat-card">
-
-                    <h3>
-                        <?= number_format(
-                            $soDu,
-                            0,
-                            ',',
-                            '.'
-                        ) ?> đ
-                    </h3>
-
-                    <p>
-                        Số dư
-                    </p>
-
-                </div>
-
-            </div>
-
-        </section>
-
-
-        <!-- ==========================================
-             CHỨC NĂNG QUẢN LÝ
-             ========================================== -->
+        <!-- CHỨC NĂNG QUẢN LÝ -->
 
         <?php if ($laQuanLy): ?>
 
@@ -425,97 +405,113 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
                 </div>
 
-
                 <div class="card-grid">
 
-                    <div class="card">
+                    <?php if ($quyenClb['thanh_vien']): ?>
 
-                        <h3>Thành viên</h3>
+                        <div class="card">
 
-                        <p>
-                            Quản lý thành viên và vai trò trong câu lạc bộ.
-                        </p>
+                            <h3>Thành viên</h3>
 
-                        <a
-                            href="thanh-vien.php?clb_id=<?= $clbId ?>"
-                            class="btn btn-primary"
-                        >
-                            Quản lý thành viên
-                        </a>
+                            <p>
+                                Quản lý thành viên và vai trò
+                                trong câu lạc bộ.
+                            </p>
 
-                    </div>
+                            <a
+                                href="thanh-vien.php?clb_id=<?= $clbId ?>"
+                                class="btn btn-primary"
+                            >
+                                Quản lý thành viên
+                            </a>
 
+                        </div>
 
-                    <div class="card">
+                    <?php endif; ?>
 
-                        <h3>Sự kiện</h3>
+                    <?php if ($quyenClb['su_kien']): ?>
 
-                        <p>
-                            Thêm, sửa và quản lý các sự kiện.
-                        </p>
+                        <div class="card">
 
-                        <a
-                            href="su-kien.php?clb_id=<?= $clbId ?>"
-                            class="btn btn-primary"
-                        >
-                            Quản lý sự kiện
-                        </a>
+                            <h3>Sự kiện</h3>
 
-                    </div>
+                            <p>
+                                Thêm, sửa và quản lý các sự kiện.
+                            </p>
 
+                            <a
+                                href="su-kien.php?clb_id=<?= $clbId ?>"
+                                class="btn btn-primary"
+                            >
+                                Quản lý sự kiện
+                            </a>
 
-                    <div class="card">
+                        </div>
 
-                        <h3>Điểm danh</h3>
+                    <?php endif; ?>
 
-                        <p>
-                            Điểm danh thành viên theo từng sự kiện.
-                        </p>
+                    <?php if ($quyenClb['diem_danh']): ?>
 
-                        <a
-                            href="diem-danh.php?clb_id=<?= $clbId ?>"
-                            class="btn btn-primary"
-                        >
-                            Điểm danh
-                        </a>
+                        <div class="card">
 
-                    </div>
+                            <h3>Điểm danh</h3>
 
+                            <p>
+                                Điểm danh thành viên theo từng sự kiện.
+                            </p>
 
-                    <div class="card">
+                            <a
+                                href="diem-danh.php?clb_id=<?= $clbId ?>"
+                                class="btn btn-primary"
+                            >
+                                Điểm danh
+                            </a>
 
-                        <h3>Thu - Chi</h3>
+                        </div>
 
-                        <p>
-                            Quản lý tài chính của câu lạc bộ.
-                        </p>
+                    <?php endif; ?>
 
-                        <a
-                            href="thu-chi.php?clb_id=<?= $clbId ?>"
-                            class="btn btn-primary"
-                        >
-                            Quản lý Thu - Chi
-                        </a>
+                    <?php if ($quyenClb['thu_chi']): ?>
 
-                    </div>
+                        <div class="card">
 
+                            <h3>Thu - Chi</h3>
 
-                    <div class="card">
+                            <p>
+                                Quản lý tài chính của câu lạc bộ.
+                            </p>
 
-                        <h3>Thống kê</h3>
+                            <a
+                                href="thu-chi.php?clb_id=<?= $clbId ?>"
+                                class="btn btn-primary"
+                            >
+                                Quản lý Thu - Chi
+                            </a>
 
-                        <p>
-                            Xem số liệu tổng hợp của câu lạc bộ.
-                        </p>
+                        </div>
 
-                        <a
-                            href="thong-ke.php?clb_id=<?= $clbId ?>"
-                            class="btn btn-primary"
-                        >
-                            Xem thống kê
-                        </a>
+                    <?php endif; ?>
 
-                    </div>
+                    <?php if ($quyenClb['thong_ke']): ?>
+
+                        <div class="card">
+
+                            <h3>Thống kê</h3>
+
+                            <p>
+                                Xem số liệu tổng hợp của câu lạc bộ.
+                            </p>
+
+                            <a
+                                href="thong-ke.php?clb_id=<?= $clbId ?>"
+                                class="btn btn-primary"
+                            >
+                                Xem thống kê
+                            </a>
+
+                        </div>
+
+                    <?php endif; ?>
 
                 </div>
 
@@ -523,10 +519,7 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
         <?php endif; ?>
 
-
-        <!-- ==========================================
-             SỰ KIỆN GẦN ĐÂY
-             ========================================== -->
+        <!-- SỰ KIỆN GẦN ĐÂY -->
 
         <section class="content-section">
 
@@ -542,7 +535,6 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
                 </div>
 
-
                 <a
                     href="su-kien.php?clb_id=<?= $clbId ?>"
                     class="btn"
@@ -551,7 +543,6 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
                 </a>
 
             </div>
-
 
             <?php if (!empty($danhSachSuKien)): ?>
 
@@ -564,17 +555,13 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
                             <tr>
 
                                 <th>Tên sự kiện</th>
-
                                 <th>Ngày tổ chức</th>
-
                                 <th>Địa điểm</th>
-
                                 <th>Trạng thái</th>
 
                             </tr>
 
                         </thead>
-
 
                         <tbody>
 
@@ -583,15 +570,15 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
                                 <tr>
 
                                     <td>
-                                        <?= htmlspecialchars($sk['ten_su_kien']) ?>
+                                        <?= e($sk['ten_su_kien']) ?>
                                     </td>
 
                                     <td>
-                                        <?= htmlspecialchars($sk['ngay_to_chuc']) ?>
+                                        <?= e($sk['ngay_to_chuc']) ?>
                                     </td>
 
                                     <td>
-                                        <?= htmlspecialchars($sk['dia_diem'] ?? '') ?>
+                                        <?= e($sk['dia_diem']) ?>
                                     </td>
 
                                     <td>
@@ -608,10 +595,22 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
                                                 Đang diễn ra
                                             </span>
 
-                                        <?php else: ?>
+                                        <?php elseif ($sk['trang_thai'] === 'da_ket_thuc'): ?>
 
                                             <span class="badge">
                                                 Đã kết thúc
+                                            </span>
+
+                                        <?php elseif ($sk['trang_thai'] === 'da_huy'): ?>
+
+                                            <span class="badge badge-warning">
+                                                Đã hủy
+                                            </span>
+
+                                        <?php else: ?>
+
+                                            <span class="badge">
+                                                Chưa xác định
                                             </span>
 
                                         <?php endif; ?>
@@ -642,12 +641,9 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
         </section>
 
+        <!-- TÀI CHÍNH -->
 
-        <!-- ==========================================
-             TÀI CHÍNH
-             ========================================== -->
-
-        <?php if ($laQuanLy): ?>
+        <?php if ($quyenClb['thong_ke']): ?>
 
             <section class="content-section">
 
@@ -656,7 +652,6 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
                     <h2>Tài chính</h2>
 
                 </div>
-
 
                 <div class="dashboard-cards">
 
@@ -675,7 +670,6 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
                     </div>
 
-
                     <div class="stat-card">
 
                         <h3>
@@ -690,7 +684,6 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
                         <p>Tổng chi</p>
 
                     </div>
-
 
                     <div class="stat-card">
 
@@ -713,10 +706,7 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
         <?php endif; ?>
 
-
-        <!-- ==========================================
-             QUAY LẠI
-             ========================================== -->
+        <!-- QUAY LẠI -->
 
         <section class="content-section">
 
@@ -733,4 +723,4 @@ $activePage = $laQuanLy ? 'clb-quan-tri' : '';
 
 </div>
 
-<?php require_once 'includes/footer.php'; ?>
+<?php require_once __DIR__ . '/includes/footer.php'; ?>

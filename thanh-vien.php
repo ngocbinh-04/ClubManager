@@ -1,3 +1,4 @@
+
 <?php
 require_once __DIR__ . '/includes/quan-ly-auth.php';
 require_once __DIR__ . '/config/database.php';
@@ -49,14 +50,28 @@ function hienThiTrangThai($trangThai) {
 }
 
 /* =====================================================
-   1. LẤY DANH SÁCH CLB NGƯỜI DÙNG QUẢN LÝ
+   1. LẤY DANH SÁCH CLB NGƯỜI DÙNG CÓ QUYỀN QUẢN LÝ
    ===================================================== */
 
 $stmtClb = $pdo->prepare("
-    SELECT id, ten_clb
-    FROM cau_lac_bo
-    WHERE nguoi_tao_id = :user_id
-    ORDER BY ten_clb ASC
+    SELECT
+        clb.id,
+        clb.ten_clb,
+        tg.vai_tro
+
+    FROM cau_lac_bo clb
+
+    INNER JOIN tham_gia_clb tg
+        ON clb.id = tg.cau_lac_bo_id
+
+    WHERE tg.nguoi_dung_id = :user_id
+      AND tg.trang_thai = 'hoat_dong'
+      AND tg.vai_tro IN (
+          'quan_tri',
+          'chu_nhiem'
+      )
+
+    ORDER BY clb.ten_clb ASC
 ");
 
 $stmtClb->execute([
@@ -64,6 +79,12 @@ $stmtClb->execute([
 ]);
 
 $danhSachClb = $stmtClb->fetchAll();
+
+/* Chỉ quản trị và chủ nhiệm được quản lý thành viên */
+if (empty($danhSachClb)) {
+    http_response_code(403);
+    exit('Bạn không có quyền quản lý thành viên.');
+}
 
 /* =====================================================
    2. XÁC ĐỊNH CLB ĐANG CHỌN
@@ -75,9 +96,19 @@ $clbId = filter_input(
     FILTER_VALIDATE_INT
 );
 
-$clbId = $clbId ?: 0;
+if (isset($_GET['clb_id'])) {
 
-if ($clbId <= 0 && !empty($danhSachClb)) {
+    if (
+        $clbId === false ||
+        $clbId === null ||
+        $clbId <= 0
+    ) {
+        http_response_code(400);
+        exit('Mã câu lạc bộ không hợp lệ.');
+    }
+
+} else {
+
     $clbId = (int) $danhSachClb[0]['id'];
 }
 
@@ -85,37 +116,57 @@ if ($clbId <= 0 && !empty($danhSachClb)) {
    3. KIỂM TRA QUYỀN QUẢN LÝ CLB
    ===================================================== */
 
-$clbHienTai = null;
+$stmtCheck = $pdo->prepare("
+    SELECT
+        clb.id,
+        clb.ten_clb,
+        tg.vai_tro
 
-if ($clbId > 0) {
-    $stmtCheck = $pdo->prepare("
-        SELECT id, ten_clb
-        FROM cau_lac_bo
-        WHERE id = :clb_id
-          AND nguoi_tao_id = :user_id
-        LIMIT 1
-    ");
+    FROM cau_lac_bo clb
 
-    $stmtCheck->execute([
-        'clb_id' => $clbId,
-        'user_id' => $userId
-    ]);
+    INNER JOIN tham_gia_clb tg
+        ON clb.id = tg.cau_lac_bo_id
 
-    $clbHienTai = $stmtCheck->fetch();
+    WHERE clb.id = :clb_id
+      AND tg.nguoi_dung_id = :user_id
+      AND tg.trang_thai = 'hoat_dong'
+      AND tg.vai_tro IN (
+          'quan_tri',
+          'chu_nhiem'
+      )
 
-    if (!$clbHienTai) {
-        http_response_code(403);
-        exit('Bạn không có quyền quản lý câu lạc bộ này.');
-    }
+    LIMIT 1
+");
+
+$stmtCheck->execute([
+    'clb_id' => $clbId,
+    'user_id' => $userId
+]);
+
+$clbHienTai = $stmtCheck->fetch();
+
+if (!$clbHienTai) {
+    http_response_code(403);
+    exit('Bạn không có quyền quản lý câu lạc bộ này.');
 }
+
+/* Vai trò của người đăng nhập tại CLB đang chọn */
+$vaiTroQuanLy = $clbHienTai['vai_tro'];
+
+$laQuanTriClb = $vaiTroQuanLy === 'quan_tri';
+$laChuNhiemClb = $vaiTroQuanLy === 'chu_nhiem';
 
 /* =====================================================
    4. NHẬN DỮ LIỆU TÌM KIẾM
    ===================================================== */
 
-$tuKhoa = trim($_GET['q'] ?? '');
+$tuKhoa = $_GET['q'] ?? '';
 $vaiTro = $_GET['vai_tro'] ?? '';
 $trangThai = $_GET['trang_thai'] ?? '';
+
+$tuKhoa = is_string($tuKhoa)
+    ? trim($tuKhoa)
+    : '';
 
 $vaiTroHopLe = [
     '',
@@ -154,7 +205,9 @@ if ($clbHienTai) {
     /* Đếm thành viên đang hoạt động */
     $stmtCount = $pdo->prepare("
         SELECT COUNT(*)
+
         FROM tham_gia_clb
+
         WHERE cau_lac_bo_id = :clb_id
           AND trang_thai = 'hoat_dong'
     ");
@@ -192,6 +245,7 @@ if ($clbHienTai) {
 
     /* Tìm kiếm tên, username, email */
     if ($tuKhoa !== '') {
+
         $sql .= "
             AND (
                 nd.ho_ten LIKE :q_name
@@ -209,6 +263,7 @@ if ($clbHienTai) {
 
     /* Lọc vai trò */
     if ($vaiTro !== '') {
+
         $sql .= " AND tg.vai_tro = :vai_tro ";
 
         $params['vai_tro'] = $vaiTro;
@@ -216,6 +271,7 @@ if ($clbHienTai) {
 
     /* Lọc trạng thái */
     if ($trangThai !== '') {
+
         $sql .= " AND tg.trang_thai = :trang_thai ";
 
         $params['trang_thai'] = $trangThai;
@@ -234,6 +290,7 @@ if ($clbHienTai) {
     ";
 
     $stmt = $pdo->prepare($sql);
+
     $stmt->execute($params);
 
     $danhSachThanhVien = $stmt->fetchAll();
@@ -267,360 +324,479 @@ require_once __DIR__ . '/includes/header.php';
     <main class="main-content">
 
         <!-- TIÊU ĐỀ -->
+
         <section class="page-header">
+
             <div>
+
                 <h1>Quản lý thành viên</h1>
 
                 <p>
                     Tra cứu và quản lý thành viên theo từng câu lạc bộ.
                 </p>
+
             </div>
+
         </section>
 
         <!-- THÔNG BÁO -->
-        <?php if (isset($successMessages[$success])): ?>
+
+        <?php if (
+            is_string($success)
+            && isset($successMessages[$success])
+        ): ?>
+
             <div class="alert-success">
+
                 <?= e($successMessages[$success]) ?>
+
             </div>
+
         <?php endif; ?>
 
-        <!-- CHƯA CÓ CLB QUẢN LÝ -->
-        <?php if (empty($danhSachClb)): ?>
+        <!-- CHỌN CLB -->
 
-            <div class="empty-state">
+        <div class="card">
 
-                <p>
-                    Bạn chưa quản lý câu lạc bộ nào.
-                </p>
+            <form
+                method="GET"
+                action="thanh-vien.php"
+            >
 
-                <a
-                    href="them-clb.php"
+                <div class="form-group">
+
+                    <label for="clb_id">
+                        Chọn câu lạc bộ
+                    </label>
+
+                    <select
+                        id="clb_id"
+                        name="clb_id"
+                    >
+
+                        <?php foreach ($danhSachClb as $clb): ?>
+
+                            <option
+                                value="<?= (int) $clb['id'] ?>"
+                                <?= $clbId === (int) $clb['id']
+                                    ? 'selected'
+                                    : '' ?>
+                            >
+
+                                <?= e($clb['ten_clb']) ?>
+
+                                -
+                                <?= e(hienThiVaiTro($clb['vai_tro'])) ?>
+
+                            </option>
+
+                        <?php endforeach; ?>
+
+                    </select>
+
+                </div>
+
+                <button
+                    type="submit"
                     class="btn btn-primary"
                 >
-                    + Tạo câu lạc bộ
-                </a>
+                    Xem thành viên
+                </button>
 
-            </div>
+            </form>
 
-        <?php else: ?>
+        </div>
 
-            <!-- CHỌN CLB -->
-            <div class="card">
+        <?php if ($clbHienTai): ?>
 
-                <form
-                    method="GET"
-                    action="thanh-vien.php"
-                >
+            <section class="content-section">
 
-                    <div class="form-group">
+                <!-- THÔNG TIN CLB -->
 
-                        <label for="clb_id">
-                            Chọn câu lạc bộ
-                        </label>
+                <div class="section-header">
 
-                        <select
-                            id="clb_id"
-                            name="clb_id"
-                        >
+                    <div>
 
-                            <?php foreach ($danhSachClb as $clb): ?>
+                        <h2>
+                            <?= e($clbHienTai['ten_clb']) ?>
+                        </h2>
 
-                                <option
-                                    value="<?= (int) $clb['id'] ?>"
-                                    <?= $clbId === (int) $clb['id']
-                                        ? 'selected'
-                                        : '' ?>
-                                >
-                                    <?= e($clb['ten_clb']) ?>
-                                </option>
+                        <p>
+                            <?= $tongThanhVien ?>
+                            thành viên đang hoạt động
+                        </p>
 
-                            <?php endforeach; ?>
+                        <p>
 
-                        </select>
+                            Vai trò của bạn:
+
+                            <span class="badge">
+                                <?= e(hienThiVaiTro($vaiTroQuanLy)) ?>
+                            </span>
+
+                        </p>
 
                     </div>
 
-                    <button
-                        type="submit"
+                    <a
+                        href="them-thanh-vien.php?clb_id=<?= $clbId ?>"
                         class="btn btn-primary"
                     >
-                        Xem thành viên
-                    </button>
+                        + Thêm thành viên
+                    </a>
 
-                </form>
+                </div>
 
-            </div>
+                <!-- TÌM KIẾM THÀNH VIÊN -->
 
-            <?php if ($clbHienTai): ?>
+                <div
+                    class="card"
+                    style="margin-bottom:20px;"
+                >
 
-                <section class="content-section">
+                    <form
+                        action="thanh-vien.php"
+                        method="GET"
+                    >
 
-                    <!-- THÔNG TIN CLB -->
-                    <div class="section-header">
+                        <input
+                            type="hidden"
+                            name="clb_id"
+                            value="<?= $clbId ?>"
+                        >
 
-                        <div>
-                            <h2>
-                                <?= e($clbHienTai['ten_clb']) ?>
-                            </h2>
+                        <div
+                            style="
+                                display:grid;
+                                grid-template-columns:
+                                    repeat(auto-fit,minmax(190px,1fr));
+                                gap:14px;
+                                align-items:end;
+                            "
+                        >
 
-                            <p>
-                                <?= $tongThanhVien ?>
-                                thành viên đang hoạt động
-                            </p>
+                            <!-- TỪ KHÓA -->
+
+                            <div class="form-group">
+
+                                <label for="q">
+                                    Tìm kiếm thành viên
+                                </label>
+
+                                <input
+                                    id="q"
+                                    name="q"
+                                    type="search"
+                                    placeholder="Tên, tài khoản, email..."
+                                    maxlength="100"
+                                    value="<?= e($tuKhoa) ?>"
+                                >
+
+                            </div>
+
+                            <!-- VAI TRÒ -->
+
+                            <div class="form-group">
+
+                                <label for="vai_tro">
+                                    Vai trò
+                                </label>
+
+                                <select
+                                    id="vai_tro"
+                                    name="vai_tro"
+                                >
+
+                                    <option value="">
+                                        Tất cả vai trò
+                                    </option>
+
+                                    <?php foreach (
+                                        [
+                                            'quan_tri',
+                                            'chu_nhiem',
+                                            'pho_chu_nhiem',
+                                            'thanh_vien'
+                                        ] as $role
+                                    ): ?>
+
+                                        <option
+                                            value="<?= e($role) ?>"
+                                            <?= $vaiTro === $role
+                                                ? 'selected'
+                                                : '' ?>
+                                        >
+                                            <?= e(hienThiVaiTro($role)) ?>
+                                        </option>
+
+                                    <?php endforeach; ?>
+
+                                </select>
+
+                            </div>
+
+                            <!-- TRẠNG THÁI -->
+
+                            <div class="form-group">
+
+                                <label for="trang_thai">
+                                    Trạng thái
+                                </label>
+
+                                <select
+                                    id="trang_thai"
+                                    name="trang_thai"
+                                >
+
+                                    <option value="">
+                                        Tất cả trạng thái
+                                    </option>
+
+                                    <?php foreach (
+                                        [
+                                            'hoat_dong',
+                                            'tam_dung',
+                                            'da_roi'
+                                        ] as $status
+                                    ): ?>
+
+                                        <option
+                                            value="<?= e($status) ?>"
+                                            <?= $trangThai === $status
+                                                ? 'selected'
+                                                : '' ?>
+                                        >
+                                            <?= e(hienThiTrangThai($status)) ?>
+                                        </option>
+
+                                    <?php endforeach; ?>
+
+                                </select>
+
+                            </div>
+
                         </div>
 
-                        <a
-                            href="them-thanh-vien.php?clb_id=<?= $clbId ?>"
-                            class="btn btn-primary"
-                        >
-                            + Thêm thành viên
-                        </a>
-
-                    </div>
-
-                    <!-- TÌM KIẾM THÀNH VIÊN -->
-                    <div
-                        class="card"
-                        style="margin-bottom:20px;"
-                    >
-
-                        <form
-                            action="thanh-vien.php"
-                            method="GET"
+                        <div
+                            style="
+                                display:flex;
+                                gap:10px;
+                                flex-wrap:wrap;
+                            "
                         >
 
-                            <input
-                                type="hidden"
-                                name="clb_id"
-                                value="<?= $clbId ?>"
+                            <button
+                                class="btn btn-primary"
+                                type="submit"
                             >
+                                Tìm kiếm
+                            </button>
 
-                            <div
-                                style="
-                                    display:grid;
-                                    grid-template-columns:
-                                        repeat(auto-fit,minmax(190px,1fr));
-                                    gap:14px;
-                                    align-items:end;
-                                "
+                            <a
+                                href="thanh-vien.php?clb_id=<?= $clbId ?>"
+                                class="btn"
                             >
+                                Xóa bộ lọc
+                            </a>
 
-                                <!-- TỪ KHÓA -->
-                                <div class="form-group">
+                        </div>
 
-                                    <label for="q">
-                                        Tìm kiếm thành viên
-                                    </label>
+                    </form>
 
-                                    <input
-                                        id="q"
-                                        name="q"
-                                        type="search"
-                                        placeholder="Tên, tài khoản, email..."
-                                        value="<?= e($tuKhoa) ?>"
-                                    >
+                </div>
 
-                                </div>
+                <!-- SỐ KẾT QUẢ -->
 
-                                <!-- VAI TRÒ -->
-                                <div class="form-group">
+                <p
+                    style="
+                        margin-bottom:12px;
+                        color:#6d7f79;
+                    "
+                >
 
-                                    <label for="vai_tro">
-                                        Vai trò
-                                    </label>
+                    Kết quả:
 
-                                    <select
-                                        id="vai_tro"
-                                        name="vai_tro"
-                                    >
+                    <strong>
+                        <?= count($danhSachThanhVien) ?>
+                    </strong>
 
-                                        <option value="">
-                                            Tất cả vai trò
-                                        </option>
+                    bản ghi
 
-                                        <?php foreach (
-                                            [
-                                                'quan_tri',
-                                                'chu_nhiem',
-                                                'pho_chu_nhiem',
-                                                'thanh_vien'
-                                            ] as $role
-                                        ): ?>
+                </p>
 
-                                            <option
-                                                value="<?= e($role) ?>"
-                                                <?= $vaiTro === $role
-                                                    ? 'selected'
-                                                    : '' ?>
-                                            >
-                                                <?= e(hienThiVaiTro($role)) ?>
-                                            </option>
+                <!-- BẢNG THÀNH VIÊN -->
 
-                                        <?php endforeach; ?>
+                <?php if (!empty($danhSachThanhVien)): ?>
 
-                                    </select>
+                    <div class="table-wrapper">
 
-                                </div>
+                        <table>
 
-                                <!-- TRẠNG THÁI -->
-                                <div class="form-group">
+                            <thead>
 
-                                    <label for="trang_thai">
-                                        Trạng thái
-                                    </label>
+                                <tr>
 
-                                    <select
-                                        id="trang_thai"
-                                        name="trang_thai"
-                                    >
+                                    <th>Họ tên</th>
+                                    <th>Tên đăng nhập</th>
+                                    <th>Email</th>
+                                    <th>Vai trò</th>
+                                    <th>Ngày tham gia</th>
+                                    <th>Trạng thái</th>
+                                    <th>Thao tác</th>
 
-                                        <option value="">
-                                            Tất cả trạng thái
-                                        </option>
+                                </tr>
 
-                                        <?php foreach (
-                                            [
-                                                'hoat_dong',
-                                                'tam_dung',
-                                                'da_roi'
-                                            ] as $status
-                                        ): ?>
+                            </thead>
 
-                                            <option
-                                                value="<?= e($status) ?>"
-                                                <?= $trangThai === $status
-                                                    ? 'selected'
-                                                    : '' ?>
-                                            >
-                                                <?= e(hienThiTrangThai($status)) ?>
-                                            </option>
+                            <tbody>
 
-                                        <?php endforeach; ?>
+                                <?php foreach ($danhSachThanhVien as $tv): ?>
 
-                                    </select>
+                                    <?php
 
-                                </div>
+                                    $laBanThan =
+                                        (int)$tv['nguoi_dung_id'] === $userId;
 
-                            </div>
+                                    $vaiTroThanhVien = $tv['vai_tro'];
 
-                            <div
-                                style="
-                                    display:flex;
-                                    gap:10px;
-                                    flex-wrap:wrap;
-                                "
-                            >
+                                    $coQuyenSuaTv = false;
+                                    $coQuyenXoaTv = false;
 
-                                <button
-                                    class="btn btn-primary"
-                                    type="submit"
-                                >
-                                    Tìm kiếm
-                                </button>
+                                    /*
+                                     * Không cho tự thay đổi quyền
+                                     * hoặc chỉnh sửa tài khoản quản trị.
+                                     */
+                                    if (
+                                        !$laBanThan
+                                        && $vaiTroThanhVien !== 'quan_tri'
+                                    ) {
 
-                                <a
-                                    href="thanh-vien.php?clb_id=<?= $clbId ?>"
-                                    class="btn"
-                                >
-                                    Xóa bộ lọc
-                                </a>
+                                        /*
+                                         * Quản trị được quản lý
+                                         * chủ nhiệm, phó chủ nhiệm,
+                                         * thành viên.
+                                         */
+                                        if ($laQuanTriClb) {
 
-                            </div>
+                                            $coQuyenSuaTv = true;
+                                            $coQuyenXoaTv = true;
+                                        }
 
-                        </form>
+                                        /*
+                                         * Chủ nhiệm chỉ được quản lý
+                                         * phó chủ nhiệm và thành viên.
+                                         */
+                                        if (
+                                            $laChuNhiemClb
+                                            && in_array(
+                                                $vaiTroThanhVien,
+                                                [
+                                                    'pho_chu_nhiem',
+                                                    'thanh_vien'
+                                                ],
+                                                true
+                                            )
+                                        ) {
 
-                    </div>
+                                            $coQuyenSuaTv = true;
+                                            $coQuyenXoaTv = true;
+                                        }
+                                    }
 
-                    <!-- SỐ KẾT QUẢ -->
-                    <p
-                        style="
-                            margin-bottom:12px;
-                            color:#6d7f79;
-                        "
-                    >
-                        Kết quả:
-                        <strong>
-                            <?= count($danhSachThanhVien) ?>
-                        </strong>
-                        bản ghi
-                    </p>
+                                    if ($tv['trang_thai'] === 'da_roi') {
+                                        $coQuyenXoaTv = false;
+                                    }
 
-                    <!-- BẢNG THÀNH VIÊN -->
-                    <?php if (!empty($danhSachThanhVien)): ?>
+                                    ?>
 
-                        <div class="table-wrapper">
-
-                            <table>
-
-                                <thead>
                                     <tr>
-                                        <th>Họ tên</th>
-                                        <th>Tên đăng nhập</th>
-                                        <th>Email</th>
-                                        <th>Vai trò</th>
-                                        <th>Ngày tham gia</th>
-                                        <th>Trạng thái</th>
-                                        <th>Thao tác</th>
-                                    </tr>
-                                </thead>
 
-                                <tbody>
+                                        <td>
 
-                                    <?php foreach ($danhSachThanhVien as $tv): ?>
+                                            <?= e($tv['ho_ten']) ?>
 
-                                        <tr>
+                                            <?php if ($laBanThan): ?>
 
-                                            <td>
-                                                <?= e($tv['ho_ten']) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= e($tv['ten_dang_nhap']) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= e($tv['email']) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= e(hienThiVaiTro($tv['vai_tro'])) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= e($tv['ngay_tham_gia']) ?>
-                                            </td>
-
-                                            <!-- TRẠNG THÁI -->
-                                            <td>
-                                                <?php
-                                                $badgeClass = '';
-
-                                                if ($tv['trang_thai'] === 'hoat_dong') {
-                                                    $badgeClass = 'badge-success';
-                                                } elseif ($tv['trang_thai'] === 'tam_dung') {
-                                                    $badgeClass = 'badge-warning';
-                                                }
-                                                ?>
-
-                                                <span class="badge <?= $badgeClass ?>">
-                                                    <?= e(hienThiTrangThai($tv['trang_thai'])) ?>
+                                                <span class="badge">
+                                                    Bạn
                                                 </span>
-                                            </td>
 
-                                            <!-- THAO TÁC -->
-                                            <td>
+                                            <?php endif; ?>
 
-                                                <a
-                                                    class="btn"
-                                                    href="sua-thanh-vien.php?id=<?= (int)$tv['tham_gia_id'] ?>&clb_id=<?= $clbId ?>"
-                                                >
-                                                    Sửa
-                                                </a>
+                                        </td>
 
-                                                <?php if (
-                                                    (int)$tv['nguoi_dung_id'] !== $userId
-                                                    && $tv['trang_thai'] !== 'da_roi'
-                                                ): ?>
+                                        <td>
+                                            <?= e($tv['ten_dang_nhap']) ?>
+                                        </td>
+
+                                        <td>
+                                            <?= e($tv['email']) ?>
+                                        </td>
+
+                                        <td>
+
+                                            <span class="badge">
+                                                <?= e(hienThiVaiTro($tv['vai_tro'])) ?>
+                                            </span>
+
+                                        </td>
+
+                                        <td>
+                                            <?= e($tv['ngay_tham_gia']) ?>
+                                        </td>
+
+                                        <!-- TRẠNG THÁI -->
+
+                                        <td>
+
+                                            <?php
+
+                                            $badgeClass = '';
+
+                                            if ($tv['trang_thai'] === 'hoat_dong') {
+
+                                                $badgeClass = 'badge-success';
+
+                                            } elseif ($tv['trang_thai'] === 'tam_dung') {
+
+                                                $badgeClass = 'badge-warning';
+                                            }
+
+                                            ?>
+
+                                            <span class="badge <?= $badgeClass ?>">
+
+                                                <?= e(hienThiTrangThai($tv['trang_thai'])) ?>
+
+                                            </span>
+
+                                        </td>
+
+                                        <!-- THAO TÁC -->
+
+                                        <td>
+
+                                            <div
+                                                style="
+                                                    display:flex;
+                                                    align-items:center;
+                                                    gap:8px;
+                                                    flex-wrap:wrap;
+                                                "
+                                            >
+
+                                                <?php if ($coQuyenSuaTv): ?>
+
+                                                    <a
+                                                        class="btn"
+                                                        href="sua-thanh-vien.php?id=<?= (int)$tv['tham_gia_id'] ?>&amp;clb_id=<?= $clbId ?>"
+                                                    >
+                                                        Sửa
+                                                    </a>
+
+                                                <?php endif; ?>
+
+                                                <?php if ($coQuyenXoaTv): ?>
 
                                                     <form
                                                         method="POST"
@@ -629,7 +805,6 @@ require_once __DIR__ . '/includes/header.php';
                                                         onsubmit="return confirm('Bạn có chắc muốn cho thành viên này rời câu lạc bộ không?');"
                                                     >
 
-                                                        <!-- CSRF TOKEN -->
                                                         <input
                                                             type="hidden"
                                                             name="csrf_token"
@@ -659,46 +834,69 @@ require_once __DIR__ . '/includes/header.php';
 
                                                 <?php endif; ?>
 
-                                            </td>
+                                                <?php if (
+                                                    !$coQuyenSuaTv
+                                                    && !$coQuyenXoaTv
+                                                ): ?>
 
-                                        </tr>
+                                                    <span style="color:#64748b;">
 
-                                    <?php endforeach; ?>
+                                                        <?php if ($laBanThan): ?>
 
-                                </tbody>
+                                                            Tài khoản của bạn
 
-                            </table>
+                                                        <?php else: ?>
 
-                        </div>
+                                                            Không có quyền
 
-                    <?php else: ?>
+                                                        <?php endif; ?>
 
-                        <div class="empty-state">
+                                                    </span>
 
-                            <p>
-                                <?= $coBoLoc
-                                    ? 'Không tìm thấy thành viên phù hợp.'
-                                    : 'Câu lạc bộ chưa có thành viên.' ?>
-                            </p>
+                                                <?php endif; ?>
 
-                            <?php if ($coBoLoc): ?>
+                                            </div>
 
-                                <a
-                                    class="btn"
-                                    href="thanh-vien.php?clb_id=<?= $clbId ?>"
-                                >
-                                    Xem tất cả thành viên
-                                </a>
+                                        </td>
 
-                            <?php endif; ?>
+                                    </tr>
 
-                        </div>
+                                <?php endforeach; ?>
 
-                    <?php endif; ?>
+                            </tbody>
 
-                </section>
+                        </table>
 
-            <?php endif; ?>
+                    </div>
+
+                <?php else: ?>
+
+                    <div class="empty-state">
+
+                        <p>
+
+                            <?= $coBoLoc
+                                ? 'Không tìm thấy thành viên phù hợp.'
+                                : 'Câu lạc bộ chưa có thành viên.' ?>
+
+                        </p>
+
+                        <?php if ($coBoLoc): ?>
+
+                            <a
+                                class="btn"
+                                href="thanh-vien.php?clb_id=<?= $clbId ?>"
+                            >
+                                Xem tất cả thành viên
+                            </a>
+
+                        <?php endif; ?>
+
+                    </div>
+
+                <?php endif; ?>
+
+            </section>
 
         <?php endif; ?>
 

@@ -3,29 +3,52 @@
 /*
  * CLUBMANAGER - KIỂM TRA ĐĂNG NHẬP
  *
- * Chỉ cho phép tài khoản còn tồn tại
- * và có trạng thái hoat_dong sử dụng hệ thống.
+ * - Sử dụng cấu hình Session dùng chung
+ * - Kiểm tra tài khoản còn tồn tại
+ * - Kiểm tra trạng thái hoạt động
+ * - Ngăn truy cập trái phép
+ * - Đồng bộ thông tin tài khoản
  */
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+/* =====================================================
+   1. KHỞI TẠO SESSION DÙNG CHUNG
+   ===================================================== */
 
+require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/../config/database.php';
 
-/* Chưa đăng nhập */
+/* =====================================================
+   2. NGĂN LƯU CACHE TRANG NỘI BỘ
+   ===================================================== */
+
+header('Cache-Control: no-store, no-cache, must-revalidate');
+header('Pragma: no-cache');
+header('Expires: 0');
+
+/* =====================================================
+   3. KIỂM TRA SESSION ĐĂNG NHẬP
+   ===================================================== */
+
 $userId = $_SESSION['user_id'] ?? null;
 
 if (
     !is_int($userId) ||
     $userId <= 0
 ) {
+
+    unset($_SESSION['user_id']);
+
     header('Location: dang-nhap.php');
+
     exit;
 }
 
-/* Kiểm tra lại tài khoản trong database */
+/* =====================================================
+   4. KIỂM TRA TÀI KHOẢN TRONG DATABASE
+   ===================================================== */
+
 try {
+
     $stmt = $pdo->prepare("
         SELECT
             id,
@@ -33,8 +56,11 @@ try {
             ten_dang_nhap,
             email,
             trang_thai
+
         FROM nguoi_dung
+
         WHERE id = :user_id
+
         LIMIT 1
     ");
 
@@ -44,41 +70,94 @@ try {
 
     $user = $stmt->fetch();
 
-} catch (PDOException $e) {
-    error_log($e->getMessage());
+} catch (PDOException $ex) {
+
+    error_log(
+        'ClubManager Auth: ' .
+        $ex->getMessage()
+    );
 
     http_response_code(503);
-    exit('Không thể xác minh tài khoản. Vui lòng thử lại.');
+
+    exit(
+        'Không thể xác minh tài khoản. ' .
+        'Vui lòng thử lại.'
+    );
 }
 
-/* Tài khoản bị xóa hoặc bị khóa */
+/* =====================================================
+   5. XỬ LÝ TÀI KHOẢN BỊ KHÓA HOẶC BỊ XÓA
+   ===================================================== */
+
 if (
     !$user ||
     $user['trang_thai'] !== 'hoat_dong'
 ) {
+
+    /* Xóa toàn bộ dữ liệu Session */
+
     $_SESSION = [];
 
+    /* Xóa Session Cookie */
+
     if (ini_get('session.use_cookies')) {
+
         $params = session_get_cookie_params();
 
         setcookie(
             session_name(),
             '',
-            time() - 42000,
-            $params['path'],
-            $params['domain'],
-            $params['secure'],
-            $params['httponly']
+            [
+                'expires' => time() - 42000,
+
+                'path' => $params['path'],
+
+                'domain' => $params['domain'],
+
+                'secure' => $params['secure'],
+
+                'httponly' => $params['httponly'],
+
+                'samesite' =>
+                    $params['samesite'] ?: 'Lax'
+            ]
         );
     }
 
-    session_destroy();
+    /* Hủy phiên đăng nhập */
+
+    if (session_status() === PHP_SESSION_ACTIVE) {
+
+        session_destroy();
+    }
 
     header('Location: dang-nhap.php?blocked=1');
+
     exit;
 }
 
-/* Đồng bộ lại thông tin từ database */
+/* =====================================================
+   6. ĐỒNG BỘ THÔNG TIN TÀI KHOẢN
+   ===================================================== */
+
+$_SESSION['user_id'] = (int)$user['id'];
+
 $_SESSION['ho_ten'] = $user['ho_ten'];
-$_SESSION['ten_dang_nhap'] = $user['ten_dang_nhap'];
+
+$_SESSION['ten_dang_nhap'] =
+    $user['ten_dang_nhap'];
+
 $_SESSION['email'] = $user['email'];
+
+/* =====================================================
+   7. KIỂM TRA TOKEN BẢO MẬT CSRF
+   ===================================================== */
+
+if (
+    empty($_SESSION['csrf_token']) ||
+    !is_string($_SESSION['csrf_token'])
+) {
+
+    $_SESSION['csrf_token'] =
+        bin2hex(random_bytes(32));
+}

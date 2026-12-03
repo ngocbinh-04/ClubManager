@@ -9,7 +9,11 @@ $pageTitle = 'Xác nhận xóa câu lạc bộ';
 $activePage = 'clb-quan-tri';
 
 function e($value) {
-    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars(
+        (string)($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 
 if (empty($_SESSION['csrf_token'])) {
@@ -21,25 +25,48 @@ if (empty($_SESSION['csrf_token'])) {
  * POST dùng để gửi yêu cầu xóa.
  */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $clbId = (int) ($_POST['clb_id'] ?? 0);
+
+    $clbId = filter_var(
+        $_POST['clb_id'] ?? null,
+        FILTER_VALIDATE_INT
+    );
+
 } elseif ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    $clbId = (int) ($_GET['id'] ?? 0);
+
+    $clbId = filter_var(
+        $_GET['id'] ?? null,
+        FILTER_VALIDATE_INT
+    );
+
 } else {
+
     http_response_code(405);
     exit('Phương thức không được hỗ trợ.');
 }
 
-if ($clbId <= 0) {
+if ($clbId === false || $clbId <= 0) {
     http_response_code(400);
     exit('Mã câu lạc bộ không hợp lệ.');
 }
 
-/* Xác nhận người dùng sở hữu CLB */
+/* Chỉ người có vai trò quản trị tại CLB mới được xóa */
 $stmtClb = $pdo->prepare("
-    SELECT id, ten_clb, linh_vuc
-    FROM cau_lac_bo
-    WHERE id = :clb_id
-      AND nguoi_tao_id = :user_id
+    SELECT
+        clb.id,
+        clb.ten_clb,
+        clb.linh_vuc,
+        tg.vai_tro
+
+    FROM cau_lac_bo clb
+
+    INNER JOIN tham_gia_clb tg
+        ON clb.id = tg.cau_lac_bo_id
+
+    WHERE clb.id = :clb_id
+      AND tg.nguoi_dung_id = :user_id
+      AND tg.vai_tro = 'quan_tri'
+      AND tg.trang_thai = 'hoat_dong'
+
     LIMIT 1
 ");
 
@@ -100,36 +127,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $sessionToken === '' ||
         !hash_equals($sessionToken, $postToken)
     ) {
+
         $error = 'Phiên biểu mẫu không hợp lệ. Hãy tải lại trang.';
 
     } elseif (
         !is_string($tenXacNhan) ||
         trim($tenXacNhan) !== $clb['ten_clb']
     ) {
+
         $error = 'Tên CLB xác nhận không chính xác.';
 
     } else {
 
         try {
-            /*
-             * Xóa trong transaction.
-             * Nếu vi phạm khóa ngoại hoặc xảy ra lỗi,
-             * rollback và giữ nguyên dữ liệu.
-             */
+
+            /* Bắt đầu transaction */
             $pdo->beginTransaction();
 
-            /* Khóa bản ghi CLB và kiểm tra quyền lại */
+            /* Khóa bản ghi phân quyền và kiểm tra lại */
+            $stmtQuyen = $pdo->prepare("
+                SELECT vai_tro
+
+                FROM tham_gia_clb
+
+                WHERE cau_lac_bo_id = :clb_id
+                  AND nguoi_dung_id = :user_id
+                  AND vai_tro = 'quan_tri'
+                  AND trang_thai = 'hoat_dong'
+
+                LIMIT 1
+                FOR UPDATE
+            ");
+
+            $stmtQuyen->execute([
+                'clb_id' => $clbId,
+                'user_id' => $userId
+            ]);
+
+            $vaiTro = $stmtQuyen->fetchColumn();
+
+            if ($vaiTro !== 'quan_tri') {
+
+                $pdo->rollBack();
+
+                http_response_code(403);
+                exit('Bạn không còn quyền xóa câu lạc bộ này.');
+            }
+
+            /* Khóa bản ghi CLB */
             $stmtLock = $pdo->prepare("
                 SELECT id, ten_clb
+
                 FROM cau_lac_bo
+
                 WHERE id = :clb_id
-                  AND nguoi_tao_id = :user_id
+
                 FOR UPDATE
             ");
 
             $stmtLock->execute([
-                'clb_id' => $clbId,
-                'user_id' => $userId
+                'clb_id' => $clbId
             ]);
 
             $clbLocked = $stmtLock->fetch();
@@ -138,23 +195,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 !$clbLocked ||
                 $clbLocked['ten_clb'] !== trim($tenXacNhan)
             ) {
+
                 throw new RuntimeException(
-                    'CLB đã thay đổi hoặc bạn không còn quyền xóa.'
+                    'CLB đã thay đổi hoặc không còn tồn tại.'
                 );
             }
 
+            /* Xóa CLB sau khi xác nhận quyền quản trị */
             $stmtDelete = $pdo->prepare("
                 DELETE FROM cau_lac_bo
+
                 WHERE id = :clb_id
-                  AND nguoi_tao_id = :user_id
             ");
 
             $stmtDelete->execute([
-                'clb_id' => $clbId,
-                'user_id' => $userId
+                'clb_id' => $clbId
             ]);
 
             if ($stmtDelete->rowCount() !== 1) {
+
                 throw new RuntimeException(
                     'Không thể xác nhận việc xóa CLB.'
                 );
@@ -162,10 +221,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            /*
+             * Quay về trang chủ vì người dùng có thể
+             * không còn quản lý CLB nào sau khi xóa.
+             */
             header('Location: index.php?success=xoa');
             exit;
 
         } catch (Throwable $ex) {
+
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
@@ -188,16 +252,25 @@ require_once __DIR__ . '/includes/header.php';
     <main class="main-content">
 
         <section class="page-header">
+
             <div>
+
                 <h1>Xác nhận xóa câu lạc bộ</h1>
-                <p>Kiểm tra kỹ thông tin trước khi thực hiện.</p>
+
+                <p>
+                    Kiểm tra kỹ thông tin trước khi thực hiện.
+                </p>
+
             </div>
+
         </section>
 
         <?php if ($error !== ''): ?>
+
             <div class="alert-error" role="alert">
                 <?= e($error) ?>
             </div>
+
         <?php endif; ?>
 
         <div class="card">
@@ -209,33 +282,52 @@ require_once __DIR__ . '/includes/header.php';
                 <?= e($clb['linh_vuc']) ?>
             </p>
 
+            <p>
+                <strong>Vai trò của bạn:</strong>
+
+                <span class="badge">
+                    Quản trị
+                </span>
+            </p>
+
             <div class="alert-error">
+
                 <strong>Cảnh báo:</strong>
+
                 Thao tác xóa CLB không thể hoàn tác bằng giao diện.
                 Các dữ liệu liên quan có thể bị xóa theo ràng buộc
                 khóa ngoại trong MySQL.
+
             </div>
 
             <h3>Dữ liệu hiện đang liên kết với CLB</h3>
 
             <p>
                 Thành viên:
-                <strong><?= (int)$soLieu['thanh_vien'] ?></strong>
+                <strong>
+                    <?= (int)$soLieu['thanh_vien'] ?>
+                </strong>
             </p>
 
             <p>
                 Sự kiện:
-                <strong><?= (int)$soLieu['su_kien'] ?></strong>
+                <strong>
+                    <?= (int)$soLieu['su_kien'] ?>
+                </strong>
             </p>
 
             <p>
                 Lượt điểm danh:
-                <strong><?= (int)$soLieu['diem_danh'] ?></strong>
+                <strong>
+                    <?= (int)$soLieu['diem_danh'] ?>
+                </strong>
             </p>
 
             <p>
                 Giao dịch thu–chi:
-                <strong><?= (int)$soLieu['giao_dich'] ?></strong>
+                <strong>
+                    <?= (int)$soLieu['giao_dich'] ?>
+                </strong>
             </p>
 
             <hr>
@@ -255,9 +347,15 @@ require_once __DIR__ . '/includes/header.php';
                 >
 
                 <div class="form-group">
+
                     <label for="ten_xac_nhan">
+
                         Nhập chính xác tên câu lạc bộ để xác nhận:
-                        <strong><?= e($clb['ten_clb']) ?></strong>
+
+                        <strong>
+                            <?= e($clb['ten_clb']) ?>
+                        </strong>
+
                     </label>
 
                     <input
@@ -268,13 +366,20 @@ require_once __DIR__ . '/includes/header.php';
                         autocomplete="off"
                         required
                     >
+
                 </div>
 
-                <button type="submit" class="btn btn-danger">
+                <button
+                    type="submit"
+                    class="btn btn-danger"
+                >
                     Xác nhận xóa vĩnh viễn
                 </button>
 
-                <a href="clb-quan-tri.php" class="btn">
+                <a
+                    href="clb-quan-tri.php"
+                    class="btn"
+                >
                     Hủy và quay lại
                 </a>
 
@@ -283,6 +388,7 @@ require_once __DIR__ . '/includes/header.php';
         </div>
 
     </main>
+
 </div>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

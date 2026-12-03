@@ -20,7 +20,7 @@ require_once __DIR__ . '/includes/quan-ly-auth.php';
 require_once __DIR__ . '/config/database.php';
 
 $userId = (int) $_SESSION['user_id'];
-$clbId = (int) ($_GET['clb_id'] ?? 0);
+$clbId = filter_input(INPUT_GET, 'clb_id', FILTER_VALIDATE_INT);
 
 /* =====================================================
    1. KIỂM TRA MÔI TRƯỜNG
@@ -34,20 +34,24 @@ if (!class_exists('ZipArchive')) {
     );
 }
 
-if ($clbId <= 0) {
+if (!$clbId || $clbId <= 0) {
     http_response_code(400);
     exit('Mã câu lạc bộ không hợp lệ.');
 }
 
 /* =====================================================
-   2. KIỂM TRA QUYỀN SỞ HỮU CLB
+   2. KIỂM TRA QUYỀN XUẤT BÁO CÁO
    ===================================================== */
 
 $stmt = $pdo->prepare("
-    SELECT id, ten_clb
-    FROM cau_lac_bo
-    WHERE id = :clb_id
-      AND nguoi_tao_id = :user_id
+    SELECT clb.id, clb.ten_clb, tg.vai_tro
+    FROM cau_lac_bo clb
+    INNER JOIN tham_gia_clb tg
+        ON tg.cau_lac_bo_id = clb.id
+    WHERE clb.id = :clb_id
+      AND tg.nguoi_dung_id = :user_id
+      AND tg.trang_thai = 'hoat_dong'
+      AND tg.vai_tro IN ('quan_tri', 'chu_nhiem')
     LIMIT 1
 ");
 

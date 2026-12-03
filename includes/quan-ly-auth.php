@@ -5,11 +5,17 @@ require_once __DIR__ . '/../config/database.php';
 
 $userId = (int) $_SESSION['user_id'];
 
-/* Kiểm tra tài khoản có quản lý CLB nào không */
+/* Kiểm tra tài khoản có quyền quản lý CLB nào không */
 $stmt = $pdo->prepare("
     SELECT COUNT(*)
-    FROM cau_lac_bo
-    WHERE nguoi_tao_id = :user_id
+    FROM tham_gia_clb
+    WHERE nguoi_dung_id = :user_id
+      AND vai_tro IN (
+          'quan_tri',
+          'chu_nhiem',
+          'pho_chu_nhiem'
+      )
+      AND trang_thai = 'hoat_dong'
 ");
 
 $stmt->execute([
@@ -18,7 +24,7 @@ $stmt->execute([
 
 $soClbQuanLy = (int) $stmt->fetchColumn();
 
-/* Thành viên thường không có quyền quản trị */
+/* Tài khoản không có vai trò quản lý */
 if ($soClbQuanLy <= 0) {
 
     http_response_code(403);
@@ -60,7 +66,8 @@ if ($soClbQuanLy <= 0) {
                 line-height: 1.7;
                 margin: 20px 0;
             ">
-                Trang này chỉ dành cho người quản lý
+                Trang này chỉ dành cho quản trị,
+                chủ nhiệm và phó chủ nhiệm
                 câu lạc bộ.
                 Tài khoản của bạn không có quyền
                 truy cập chức năng này.

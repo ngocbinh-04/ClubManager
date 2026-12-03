@@ -9,20 +9,44 @@ $pageTitle = 'Quản lý câu lạc bộ';
 $activePage = 'clb-quan-tri';
 
 function e($value) {
-    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars(
+        (string)($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 
-/* Danh sách CLB do người đăng nhập tạo */
+function tenVaiTro($vaiTro) {
+    $labels = [
+        'quan_tri' => 'Quản trị',
+        'chu_nhiem' => 'Chủ nhiệm',
+        'pho_chu_nhiem' => 'Phó chủ nhiệm',
+        'thanh_vien' => 'Thành viên'
+    ];
+
+    return $labels[$vaiTro] ?? 'Thành viên';
+}
+
+/* Danh sách CLB mà người đăng nhập có quyền quản lý */
 $stmt = $pdo->prepare("
     SELECT
-        id,
-        ten_clb,
-        linh_vuc,
-        ngay_thanh_lap,
-        trang_thai
-    FROM cau_lac_bo
-    WHERE nguoi_tao_id = :user_id
-    ORDER BY id DESC
+        clb.id,
+        clb.ten_clb,
+        clb.linh_vuc,
+        clb.ngay_thanh_lap,
+        clb.trang_thai,
+        tg.vai_tro
+    FROM cau_lac_bo clb
+    INNER JOIN tham_gia_clb tg
+        ON clb.id = tg.cau_lac_bo_id
+    WHERE tg.nguoi_dung_id = :user_id
+      AND tg.trang_thai = 'hoat_dong'
+      AND tg.vai_tro IN (
+          'quan_tri',
+          'chu_nhiem',
+          'pho_chu_nhiem'
+      )
+    ORDER BY clb.id DESC
 ");
 
 $stmt->execute([
@@ -52,7 +76,7 @@ require_once __DIR__ . '/includes/header.php';
             <div>
                 <h1>Quản lý câu lạc bộ</h1>
                 <p>
-                    Danh sách các câu lạc bộ do bạn tạo và quản lý.
+                    Danh sách các câu lạc bộ bạn có quyền quản lý.
                 </p>
             </div>
 
@@ -61,10 +85,12 @@ require_once __DIR__ . '/includes/header.php';
             </a>
         </section>
 
-        <?php if (isset($successMessages[$success])): ?>
+        <?php if (is_string($success) && isset($successMessages[$success])): ?>
+
             <div class="alert-success">
                 <?= e($successMessages[$success]) ?>
             </div>
+
         <?php endif; ?>
 
         <?php if ($danhSachClb): ?>
@@ -79,6 +105,7 @@ require_once __DIR__ . '/includes/header.php';
                             <th>Tên câu lạc bộ</th>
                             <th>Lĩnh vực</th>
                             <th>Ngày thành lập</th>
+                            <th>Vai trò của bạn</th>
                             <th>Trạng thái</th>
                             <th>Thao tác</th>
                         </tr>
@@ -90,6 +117,18 @@ require_once __DIR__ . '/includes/header.php';
 
                             <?php
                             $clbId = (int) $clb['id'];
+                            $vaiTroClb = $clb['vai_tro'];
+
+                            /* Quản trị và chủ nhiệm được sửa CLB */
+                            $coQuyenSua = in_array(
+                                $vaiTroClb,
+                                ['quan_tri', 'chu_nhiem'],
+                                true
+                            );
+
+                            /* Chỉ quản trị được xóa CLB */
+                            $coQuyenXoa =
+                                $vaiTroClb === 'quan_tri';
                             ?>
 
                             <tr>
@@ -113,6 +152,15 @@ require_once __DIR__ . '/includes/header.php';
                                 </td>
 
                                 <td>
+
+                                    <span class="badge">
+                                        <?= e(tenVaiTro($vaiTroClb)) ?>
+                                    </span>
+
+                                </td>
+
+                                <td>
+
                                     <?php if ($clb['trang_thai'] === 'hoat_dong'): ?>
 
                                         <span class="badge badge-success">
@@ -126,9 +174,11 @@ require_once __DIR__ . '/includes/header.php';
                                         </span>
 
                                     <?php endif; ?>
+
                                 </td>
 
                                 <td>
+
                                     <div
                                         style="
                                             display:flex;
@@ -145,21 +195,30 @@ require_once __DIR__ . '/includes/header.php';
                                             Xem
                                         </a>
 
-                                        <a
-                                            href="sua-clb.php?id=<?= $clbId ?>"
-                                            class="btn"
-                                        >
-                                            Sửa
-                                        </a>
+                                        <?php if ($coQuyenSua): ?>
 
-                                        <a
-                                            href="xoa-clb.php?id=<?= $clbId ?>"
-                                            class="btn"
-                                        >
-                                            Xóa
-                                        </a>
+                                            <a
+                                                href="sua-clb.php?id=<?= $clbId ?>"
+                                                class="btn"
+                                            >
+                                                Sửa
+                                            </a>
+
+                                        <?php endif; ?>
+
+                                        <?php if ($coQuyenXoa): ?>
+
+                                            <a
+                                                href="xoa-clb.php?id=<?= $clbId ?>"
+                                                class="btn"
+                                            >
+                                                Xóa
+                                            </a>
+
+                                        <?php endif; ?>
 
                                     </div>
+
                                 </td>
 
                             </tr>
@@ -177,14 +236,14 @@ require_once __DIR__ . '/includes/header.php';
             <div class="empty-state">
 
                 <p>
-                    Bạn chưa tạo câu lạc bộ nào.
+                    Bạn chưa có quyền quản lý câu lạc bộ nào.
                 </p>
 
                 <a
                     href="them-clb.php"
                     class="btn btn-primary"
                 >
-                    Tạo câu lạc bộ đầu tiên
+                    + Tạo câu lạc bộ
                 </a>
 
             </div>
@@ -192,6 +251,7 @@ require_once __DIR__ . '/includes/header.php';
         <?php endif; ?>
 
     </main>
+
 </div>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>
