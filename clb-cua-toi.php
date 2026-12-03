@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - CÂU LẠC BỘ CỦA TÔI

@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - YÊU CẦU CỦA TÔI
@@ -185,6 +184,7 @@ $sql = "
         yc.ly_do,
 
         yc.trang_thai,
+        yc.phien_ban,
 
         yc.ngay_gui,
 
@@ -883,6 +883,7 @@ require_once __DIR__ . '/includes/header.php';
                                             name="cau_lac_bo_id"
                                             value="<?= $clbId ?>"
                                         >
+                                        <input type="hidden" name="phien_ban" value="<?= (int) $yeuCau['phien_ban'] ?>">
 
                                         <input
                                             type="hidden"
@@ -949,6 +950,7 @@ require_once __DIR__ . '/includes/header.php';
                                                 name="cau_lac_bo_id"
                                                 value="<?= $clbId ?>"
                                             >
+                                        <input type="hidden" name="phien_ban" value="<?= (int) $yeuCau['phien_ban'] ?>">
 
                                             <input
                                                 type="hidden"

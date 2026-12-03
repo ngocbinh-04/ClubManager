@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - KHÁM PHÁ CÂU LẠC BỘ
@@ -151,6 +150,7 @@ $sql = "
         yc.ly_do AS ly_do_yeu_cau,
 
         yc.trang_thai AS trang_thai_yeu_cau,
+        yc.phien_ban AS phien_ban_yeu_cau,
 
         yc.ngay_gui,
 
@@ -816,6 +816,7 @@ require_once __DIR__ . '/includes/header.php';
                                             name="cau_lac_bo_id"
                                             value="<?= $clbId ?>"
                                         >
+                                        <input type="hidden" name="phien_ban" value="<?= (int) ($clb['phien_ban_yeu_cau'] ?? 0) ?>">
 
                                         <input
                                             type="hidden"
@@ -971,6 +972,7 @@ require_once __DIR__ . '/includes/header.php';
                                                 name="cau_lac_bo_id"
                                                 value="<?= $clbId ?>"
                                             >
+                                        <input type="hidden" name="phien_ban" value="<?= (int) ($clb['phien_ban_yeu_cau'] ?? 0) ?>">
 
                                             <input
                                                 type="hidden"

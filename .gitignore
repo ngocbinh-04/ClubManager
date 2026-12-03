@@ -1,0 +1,29 @@
+# Cau hinh database rieng
+/config/database.local.php
+
+# Bien moi truong
+.env
+.env.*
+!.env.example
+
+# File sao luu
+*.zip
+*.rar
+*.bak
+*.backup
+
+# File SQL - chi giu schema va seed
+*.sql
+!/database/schema.sql
+!/database/seed.sql
+
+# File log
+*.log
+
+# File he thong
+.DS_Store
+Thumbs.db
+
+# File IDE
+.vscode/
+.idea/

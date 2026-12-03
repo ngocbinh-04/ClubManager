@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - ĐĂNG KÝ TÀI KHOẢN

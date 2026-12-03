@@ -1,0 +1,33 @@
+# =====================================================
+# CLUBMANAGER - CAU HINH BAO MAT APACHE
+# Giai doan 4 - Trien khai hosting
+# =====================================================
+
+# Khong cho liet ke thu muc
+Options -Indexes
+
+# Trang mac dinh
+DirectoryIndex index.php
+
+# Bao ve cac file an va file nhay cam
+<FilesMatch "(?i)(^\.|^database\.local\.php$|\.(sql|zip|rar|bak|backup|log|ini|env)$)">
+    Require all denied
+</FilesMatch>
+
+# Ngan truy cap truc tiep cac thu muc noi bo
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule (^|/)\.git(/|$) - [F,L,NC]
+    RewriteRule ^(config|database|includes)(/|$) - [F,L,NC]
+</IfModule>
+
+# Bo sung HTTP Security Headers
+<IfModule mod_headers.c>
+
+    Header always set X-Content-Type-Options "nosniff"
+
+    Header always set X-Frame-Options "SAMEORIGIN"
+
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+</IfModule>

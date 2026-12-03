@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - ĐIỂM DANH CỦA TÔI

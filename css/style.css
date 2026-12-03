@@ -3328,3 +3328,14 @@ td .btn {
 /* =====================================================
    KẾT THÚC CSS GIAI ĐOẠN 3
    ===================================================== */
+
+/* POST logout in sidebar */
+.sidebar-logout-form { margin: 0; width: 100%; }
+.sidebar-logout-button {
+    display: block; width: 100%; padding: 11px 14px;
+    border: 0; border-radius: 10px; background: transparent;
+    color: var(--text); font: inherit; text-align: left;
+    cursor: pointer; transition: 0.2s;
+}
+.sidebar-logout-button:hover { background: var(--primary-light); color: var(--primary-dark); }
+.sidebar-logout-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

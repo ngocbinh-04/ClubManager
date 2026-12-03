@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - XỬ LÝ YÊU CẦU THAM GIA CLB
@@ -270,6 +269,22 @@ try {
     ]);
 
     $yeuCau = $stmtYeuCau->fetch();
+
+    // 0 chi danh cho form gui yeu cau lan dau.
+    $phienBanForm = filter_var(
+        $_POST['phien_ban'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 0]]
+    );
+    $phienBanHienTai = $yeuCau ? (int) $yeuCau['phien_ban'] : 0;
+    if ($phienBanForm === false || $phienBanForm === null ||
+        ($hanhDong === 'huy' && $phienBanForm === 0) ||
+        $phienBanForm !== $phienBanHienTai) {
+        throw new DomainException(
+            'Yêu cầu đã thay đổi hoặc phiên bản không hợp lệ. Vui lòng kiểm tra lại thông tin mới.'
+        );
+    }
+
 
 
     /* =============================================

@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - TỰ ĐỘNG CẬP NHẬT TRẠNG THÁI SỰ KIỆN

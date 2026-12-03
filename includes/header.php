@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - HEADER
@@ -25,7 +24,14 @@ $daDangNhap = isset($_SESSION['user_id']);
    1. CẤU HÌNH ĐƯỜNG DẪN WEBSITE
    ===================================================== */
 
-$baseUrl = '/ClubManager/';
+$basePath = dirname(str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '/index.php'));
+$baseUrl = rtrim($basePath, '/') . '/';
+if ($baseUrl === './' || $baseUrl === '//') {
+    $baseUrl = '/';
+}
+if ($daDangNhap && (!is_string($_SESSION['csrf_token'] ?? null) || $_SESSION['csrf_token'] === '')) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 
 /* =====================================================
@@ -199,14 +205,10 @@ $avatar = trim($userName) !== ''
 
             <!-- NÚT ĐĂNG XUẤT -->
 
-            <a
-                href="<?= $baseUrl ?>dang-xuat.php"
-                class="btn btn-secondary"
-            >
-
-                Đăng xuất
-
-            </a>
+            <form method="post" action="<?= htmlspecialchars($baseUrl . 'dang-xuat.php', ENT_QUOTES, 'UTF-8') ?>" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                <button type="submit" class="btn btn-secondary">Đăng xuất</button>
+            </form>
 
         <?php endif; ?>
 

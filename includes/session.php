@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - CẤU HÌNH SESSION DÙNG CHUNG

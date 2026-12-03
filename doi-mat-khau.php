@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - ĐỔI MẬT KHẨU

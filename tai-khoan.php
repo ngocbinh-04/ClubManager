@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - TÀI KHOẢN CỦA TÔI
@@ -136,7 +135,9 @@ $taiKhoan = $stmt->fetch();
 
 if (!$taiKhoan) {
 
-    header('Location: dang-xuat.php');
+    $_SESSION = [];
+    session_destroy();
+    header('Location: dang-nhap.php', true, 303);
 
     exit;
 }

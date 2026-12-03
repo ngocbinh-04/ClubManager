@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - ĐĂNG XUẤT
@@ -10,6 +9,21 @@
  */
 
 require_once __DIR__ . '/includes/session.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Allow: POST');
+    http_response_code(405);
+    exit('Phuong thuc truy cap khong hop le.');
+}
+
+$token = $_POST['csrf_token'] ?? null;
+if (!is_string($token) || !is_string($_SESSION['csrf_token'] ?? null)
+    || $_SESSION['csrf_token'] === ''
+    || !hash_equals($_SESSION['csrf_token'], $token)) {
+    http_response_code(403);
+    exit('Yeu cau khong hop le. Vui long tai lai trang.');
+}
+
 
 /* =====================================================
    1. XÓA TOÀN BỘ DỮ LIỆU SESSION
@@ -60,6 +74,6 @@ header('Expires: 0');
    5. QUAY VỀ TRANG ĐĂNG NHẬP
    ===================================================== */
 
-header('Location: dang-nhap.php');
+header('Location: dang-nhap.php', true, 303);
 
 exit;

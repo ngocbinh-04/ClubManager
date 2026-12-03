@@ -1,4 +1,3 @@
-
 <?php
 /*
  * CLUBMANAGER - XÉT DUYỆT YÊU CẦU THAM GIA CLB
